@@ -6,19 +6,19 @@ Configuração: `wrangler.jsonc`, na raiz. O ficheiro `tablet-worker/worker.mjs`
 
 ## Estado confirmado em 29/11/2026
 
-O painel fornecido pelo proprietário mostra o repositório ligado, branch de produção `main` e **Disable builds ligado**. Isso confirma a ligação, mas ainda não confirma uma publicação ou o funcionamento do Gemini com este código.
+Às 14:27 de 29/11, o painel fornecido pelo proprietário mostra o repositório ligado à branch `main`, compilações ativadas, `npm test` como Build command, `npm run preview` como Deploy command e `/` como Root directory. A revisão aprovada foi integrada na `main` no commit `3bed06375283bbb6adc85122df2ba95e14449833`. Esta configuração envia versões para validação e não promove automaticamente uma versão a produção.
 
-A preparação fica inicialmente numa branch de revisão. **Não alterar a branch de produção, desativar Disable builds ou premir Retry build antes da revisão e autorização para publicar.**
+**Manter `npm run preview` como Deploy command durante a validação.** A promoção da candidata a produção continua dependente da validação do Gemini real, dos testes no tablet e da autorização do proprietário.
 
-## Definições quando a publicação for autorizada
+## Definições atuais para validação
 
 | Campo | Valor |
 | --- | --- |
 | Git repository | `antoniochorapinto/eva-equigest` |
-| Production branch | `main`, após integrar a revisão aprovada |
+| Production branch | `main` |
 | Root directory | vazio, ou `/` (raiz do repositório) |
 | Build command | `npm test` |
-| Deploy command | `npm run deploy` |
+| Deploy command | `npm run preview` — envio de versão sem promoção |
 | Preview command | `npm run preview` |
 
 A configuração fixa o Wrangler em `4.169.1`, o nome `eva-gemini-teste` e `keep_vars: true`. O script de deploy também passa `--keep-vars`. As variáveis e os segredos existentes continuam a ser geridos na Cloudflare, não no GitHub. Não introduzir chaves Gemini ou Supabase secretas em ficheiros.

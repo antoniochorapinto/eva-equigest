@@ -1696,7 +1696,15 @@ async function centralEndpoint(request, env, origin, alexa) {
     if (d.route === "patio_riding") {
       const r = await patioRead("aparelhar hoje", token, patioEnv, origin), result = await r.json();
       if (!r.ok) throw Object.assign(Error("riding"), { code: result.code });
-      return finish(result.answer);
+      if (/\baparelhar\b/.test(q)) return finish(result.answer);
+      const bookingsResponse = await fetch(P57_URL + "/rest/v1/rpc/p57_list_riding_requests", { method: "POST", headers: { Authorization: "Bearer " + token, apikey: patioEnv.P57_SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" }, body: "{}", signal: AbortSignal.timeout(4000), redirect: "manual" });
+      if (!bookingsResponse.ok) return finish("Não consegui consultar quem vai montar hoje com as permissões desta conta.");
+      const bookings = await bookingsResponse.json();
+      if (!Array.isArray(bookings)) throw Object.assign(Error("riding bookings"), { code: "PATIO_UNAVAILABLE" });
+      const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Lisbon" }).format(new Date());
+      const active = bookings.filter(row => row.request_date === today && ["pending", "confirmed", "preparing", "ready", "completed"].includes(row.status)).sort((a,b) => String(a.request_time).localeCompare(String(b.request_time)));
+      if (!active.length) return finish("Não há montarias marcadas para hoje.");
+      return finish("Montarias de hoje: " + active.map(row => [String(row.request_time || "").slice(0,5), String(row.customer_name || "Cavaleiro não indicado").slice(0,120), row.horse_name && "com " + String(row.horse_name).slice(0,160)].filter(Boolean).join(", ")).join("; ") + ".");
     }
     if (d.route === "patio_count") {
       const r = await patioRead("quantos cavalos", token, patioEnv, origin);

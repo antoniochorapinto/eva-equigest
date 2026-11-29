@@ -4,5 +4,6 @@
   "main": "tablet-worker/worker.mjs",
   "compatibility_date": "2026-07-30",
   "keep_vars": true,
-  "send_metrics": false
+  "send_metrics": false,
+  "preview_urls": true
 }

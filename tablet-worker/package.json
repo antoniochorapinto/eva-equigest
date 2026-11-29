@@ -1,0 +1,1 @@
+{"name":"eva-remote-review","private":true,"type":"module","version":"0.6.7-candidate","scripts":{"test":"node --test tests/*.test.mjs","check":"node --check worker.mjs"}}

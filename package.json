@@ -1,0 +1,16 @@
+{
+  "name": "eva-gemini-teste-worker",
+  "private": true,
+  "type": "module",
+  "version": "0.6.7-candidate",
+  "engines": {"node": ">=22"},
+  "scripts": {
+    "check": "node --check tablet-worker/worker.mjs",
+    "test": "npm run check && node --test tablet-worker/tests/engine.test.mjs && node tablet-worker/tests/legacy.mjs",
+    "build": "npm test",
+    "deploy": "npm test && wrangler deploy --keep-vars",
+    "preview": "npm test && wrangler versions upload --keep-vars",
+    "dry-run": "wrangler deploy --dry-run --outdir .dry-run"
+  },
+  "devDependencies": {"wrangler": "4.169.1"}
+}

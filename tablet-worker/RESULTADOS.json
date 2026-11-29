@@ -1,0 +1,25 @@
+{
+  "date": "2026-11-29",
+  "worker": "eva-gemini-teste",
+  "worker_candidate": "0.6.7",
+  "tablet_candidate": "0.9.5",
+  "published": false,
+  "tests": {
+    "tablet_and_integration": 22,
+    "legacy_core": 39,
+    "engine": 21,
+    "total": 82
+  },
+  "files": [
+    {
+      "name": "EVA_Worker_0.6.6_Recebido.txt",
+      "bytes": 192258,
+      "sha256": "2aea8c66905a7fb92bfa81c1591b5e3dbfd043250f1395a5cc7b86895edaf03c"
+    },
+    {
+      "name": "EVA_Worker_0.6.7_Candidata.txt",
+      "bytes": 195416,
+      "sha256": "9b0ca6295bc91ba895ab8b96c1abf5bd53dc0ae61cbc67f9a26338dd9490a53a"
+    }
+  ]
+}

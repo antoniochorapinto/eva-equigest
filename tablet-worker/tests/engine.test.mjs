@@ -11,7 +11,7 @@ const snapshot={p57_horses:horses.map(h=>({...h,status:h.stableName==='Remy'?'At
 const revision='a'.repeat(32),confirmation='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const rows=[{id:'t1',title:'Montar',horse:'Pegasus',time:'11:00',day:'2026-11-29',revision,kind:'booking',bookingStatus:'pending'},{id:'t2',title:'Guia',horse:'Gwen',time:'12:00',day:'2026-11-29',revision,kind:'task'}];
 function harness(app=worker){
- const owner='fixture-'+(++run),calls=[],plans=[];let stateToken='',voiceText='Bom dia, EVA.',geminiStatus=200,finishReason='STOP',badJSON=false,prepared,auth=true,memory=true;
+ const owner='fixture-'+(++run),calls=[],plans=[];let management=null;let stateToken='',voiceText='Bom dia, EVA.',geminiStatus=200,finishReason='STOP',badJSON=false,prepared,auth=true,memory=true;
  const env={GEMINI_API_KEY:'fixture-not-a-real-key',EVA_SIGNING_SECRET:'fixture-signing-key',EVA_GEMINI_LIVE_ENABLED:'true'};
  const plan=(reply='Estou pronta para ajudar.')=>({action:'reply',argument:'',reply,needsCurrent:false});
  globalThis.fetch=async(input,init={})=>{
@@ -22,6 +22,10 @@ function harness(app=worker){
   if(path.endsWith('/p57_get_app_state'))return Response.json(snapshot);
   if(path.endsWith('/eva_patio57_name_alias'))return Response.json({aliases:[],saved:true});
   if(path.endsWith('/eva_patio57_memory')){if(!memory)return Response.json({}, {status:503});return Response.json(b.p_action==='load'?{notes:[],matches:[],recent:[]}:{saved:true});}
+  if(path.endsWith('/eva_patio57_task_manage')){
+   if(b.p_action.startsWith('prepare_')){management=rows.find(t=>t.id===b.p_task_id);return Response.json({task:management,confirmation,expiresAt:new Date(Date.now()+180000).toISOString()});}
+   return Response.json({...management,status:b.p_action==='cancel'?'cancelled':'confirmed'});
+  }
   if(path.endsWith('/eva_patio57_tasks')){
    if(b.p_action==='list')return Response.json({tasks:rows,offset:0,total:2,snapshotVersion:revision});
    if(b.p_action==='prepare'||b.p_action==='prepare_confirm')return Response.json({task:rows.find(t=>t.id===b.p_task_id)||rows[0],confirmation,expiresAt:new Date(Date.now()+180000).toISOString()});
@@ -46,7 +50,7 @@ function harness(app=worker){
  };
  return {owner,calls,plans,ask,env,setVoice:t=>voiceText=t,setStatus:n=>geminiStatus=n,setFinish:s=>finishReason=s,setBadJSON:()=>badJSON=true,setAuth:x=>auth=x,setMemory:x=>memory=x,reset:()=>stateToken='',get state(){return JSON.parse(Buffer.from(stateToken.split('.')[0],'base64url')).state;},token:()=>stateToken};
 }
-const writes=h=>h.calls.filter(c=>['complete','confirm'].includes(c.body.p_action));
+const writes=h=>h.calls.filter(c=>['complete','confirm','confirm_task','cancel'].includes(c.body.p_action));
 const models=h=>h.calls.filter(c=>c.url.includes('generativelanguage.googleapis.com'));
 const wav=()=>{const b=Buffer.alloc(244);b.write('RIFF');b.writeUInt32LE(236,4);b.write('WAVE',8);b.write('fmt ',12);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(16000,24);b.writeUInt32LE(32000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(200,40);return b.toString('base64');};
 
@@ -72,3 +76,9 @@ test('tradução conserva encaminhamento sem operações',async()=>{const h=harn
 test('interface, captura e rotas protegidas preservam o comportamento anterior',async()=>{const env={EVA_SIGNING_SECRET:'fixture',EVA_GEMINI_LIVE_ENABLED:'true',GEMINI_API_KEY:'fixture'};for(const path of ['/','/voice-browser.js']){const request=()=>new Request(origin+path);assert.equal(await(await worker.fetch(request(),env)).text(),await(await original.fetch(request(),env)).text());}for(const path of ['/eva/tts','/eva/voice']){const req=()=>new Request(origin+path,{method:'POST',headers:{Origin:origin},body:'{}'});assert.equal((await worker.fetch(req(),env)).status,(await original.fetch(req(),env)).status);}});
 
 test('histórico longo em português respeita o limite assinado e continua utilizável',async()=>{const h=harness();for(let i=0;i<10;i++){h.plans.push({action:'reply',argument:'',reply:'çã'.repeat(2000),needsCurrent:false});const r=await h.ask('Podes explicar '+('á'.repeat(1400)));assert.equal(r.response.status,200);assert.ok(h.token().length<20000);}assert.equal((await h.ask('Explica melhor')).response.status,200);});
+
+test('confirmar tarefa comum não conclui nem pede funcionário',async()=>{const h=harness();await h.ask('Quais são as tarefas por concluir?');let {d}=await h.ask('Confirma a tarefa dois');assert.match(d.answer,/Continuará por executar/);assert.equal(writes(h).length,0);({d}=await h.ask('sim'));assert.match(d.answer,/Tarefa confirmada/);assert.doesNotMatch(d.answer,/Quem realizou|^Tarefa concluída/);assert.deepEqual(writes(h).map(c=>c.body.p_action),['confirm_task']);});
+test('anular marcação e tarefa exige sim e usa ação distinta',async()=>{for(const n of ['um','dois']){const h=harness();await h.ask('tarefas pendentes');let {d}=await h.ask('Anula a tarefa '+n);assert.match(d.answer,/anular/);assert.equal(writes(h).length,0);await h.ask('não');assert.equal(writes(h).length,0);await h.ask('tarefas pendentes');await h.ask('Anula a tarefa '+n);({d}=await h.ask('sim'));assert.match(d.answer,/anulada/);assert.deepEqual(writes(h).map(c=>c.body.p_action),['cancel']);}});
+test('anulação desconhecida ou mudança de assunto não executa tarefa',async()=>{const h=harness();await h.ask('Anula a tarefa dois');assert.equal(writes(h).length,0);await h.ask('tarefas pendentes');await h.ask('Anula a tarefa dois');await h.ask('Bom dia, EVA.');await h.ask('sim');assert.equal(writes(h).length,0);});
+test('modo só de leitura bloqueia confirmação e anulação novas',async()=>{for(const text of ['Anula a tarefa dois','Cancela a marcação um','Confirma a tarefa dois']){const h=harness();const {d}=await h.ask(text,{requestEnv:{EVA_READ_ONLY:'true'}});assert.match(d.answer,/apenas consultas/);assert.equal(h.calls.filter(c=>c.path.endsWith('/eva_patio57_task_manage')).length,0);}});
+test('primeiro cumprimento por áudio usa IA e nunca clarificação de cavalos',async()=>{const h=harness();h.setVoice('Olá, EVA.');const {d}=await h.ask('',{path:'/eva/voice',extra:{audio:wav()}});assert.match(d.answer,/Estou pronta/);assert.equal(d.location,undefined);assert.equal(h.state.pending,undefined);});

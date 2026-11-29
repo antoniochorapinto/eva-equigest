@@ -11,7 +11,7 @@
     "test": "npm run check && node --test tablet-worker/tests/engine.test.mjs && node tablet-worker/tests/legacy.mjs",
     "build": "npm test",
     "deploy": "npm test && wrangler deploy --keep-vars",
-    "preview": "npm test && node tablet-worker/enable-version-urls.mjs && wrangler versions upload --keep-vars --preview-alias eva-candidata",
+    "preview": "npm test && wrangler versions deploy 53abcbc2-3f04-4cac-949c-acfb885016cb@100% --yes && node tablet-worker/verify-release.mjs 53abcbc2-3f04-4cac-949c-acfb885016cb",
     "dry-run": "wrangler deploy --dry-run --outdir .dry-run"
   },
   "devDependencies": {

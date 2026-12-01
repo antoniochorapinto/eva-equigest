@@ -11,7 +11,7 @@ const snapshot={p57_horses:horses.map(h=>({...h,status:h.stableName==='Remy'?'At
 const revision='a'.repeat(32),confirmation='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const rows=[{id:'t1',title:'Montar',horse:'Pegasus',time:'11:00',day:'2026-11-29',revision,kind:'booking',bookingStatus:'pending'},{id:'t2',title:'Guia',horse:'Gwen',time:'12:00',day:'2026-11-29',revision,kind:'task'}];
 function harness(app=worker){
- const owner='fixture-'+(++run),calls=[],plans=[];let management=null;let stateToken='',voiceText='Bom dia, EVA.',geminiStatus=200,finishReason='STOP',badJSON=false,prepared,auth=true,memory=true;
+ const owner='fixture-'+(++run),calls=[],plans=[];let management=null;let stateToken='',voiceText='Bom dia, EVA.',voiceLanguage='pt-PT',geminiStatus=200,finishReason='STOP',badJSON=false,prepared,auth=true,memory=true;
  const env={GEMINI_API_KEY:'fixture-not-a-real-key',EVA_SIGNING_SECRET:'fixture-signing-key',EVA_GEMINI_LIVE_ENABLED:'true'};
  const plan=(reply='Estou pronta para ajudar.')=>({action:'reply',argument:'',reply,needsCurrent:false});
  globalThis.fetch=async(input,init={})=>{
@@ -39,7 +39,7 @@ function harness(app=worker){
   if(url.startsWith('https://generativelanguage.googleapis.com/')){
    if(geminiStatus!==200)return Response.json({error:{message:'fixture service error'}},{status:geminiStatus});
    const transcribe=b.contents?.[0]?.parts?.[0]?.inlineData;
-   const text=transcribe?JSON.stringify({transcript:voiceText,language:'pt-PT',translation:''}):badJSON?'broken-json':JSON.stringify(plans.shift()||plan());
+   const text=transcribe?JSON.stringify({transcript:voiceText,language:voiceLanguage,translation:voiceLanguage==='pt-PT'?'':'Tradução de teste'}):badJSON?'broken-json':JSON.stringify(plans.shift()||plan());
    return Response.json({candidates:[{finishReason,content:{parts:[{thought:true,text:'internal fixture'}, {text}]}}]});
   }
   throw Error('Unexpected outbound URL in isolated test: '+path);
@@ -48,7 +48,7 @@ function harness(app=worker){
   const response=await app.fetch(new Request(origin+path,{method:'POST',headers:{Origin:origin,Authorization:'Bearer a.b.c','Content-Type':'application/json'},body:JSON.stringify({text,stateToken:state,...extra})}),{...env,...requestEnv});
   const d=await response.json();if(d.stateToken)stateToken=d.stateToken;return {response,d};
  };
- return {owner,calls,plans,ask,env,setVoice:t=>voiceText=t,setStatus:n=>geminiStatus=n,setFinish:s=>finishReason=s,setBadJSON:()=>badJSON=true,setAuth:x=>auth=x,setMemory:x=>memory=x,reset:()=>stateToken='',get state(){return JSON.parse(Buffer.from(stateToken.split('.')[0],'base64url')).state;},token:()=>stateToken};
+ return {owner,calls,plans,ask,env,setVoice:(text,language='pt-PT')=>{voiceText=text;voiceLanguage=language;},setStatus:n=>geminiStatus=n,setFinish:s=>finishReason=s,setBadJSON:()=>badJSON=true,setAuth:x=>auth=x,setMemory:x=>memory=x,reset:()=>stateToken='',get state(){return JSON.parse(Buffer.from(stateToken.split('.')[0],'base64url')).state;},token:()=>stateToken};
 }
 const writes=h=>h.calls.filter(c=>['complete','confirm','confirm_task','cancel'].includes(c.body.p_action));
 const models=h=>h.calls.filter(c=>c.url.includes('generativelanguage.googleapis.com'));
@@ -82,3 +82,35 @@ test('anular marcação e tarefa exige sim e usa ação distinta',async()=>{for(
 test('anulação desconhecida ou mudança de assunto não executa tarefa',async()=>{const h=harness();await h.ask('Anula a tarefa dois');assert.equal(writes(h).length,0);await h.ask('tarefas pendentes');await h.ask('Anula a tarefa dois');await h.ask('Bom dia, EVA.');await h.ask('sim');assert.equal(writes(h).length,0);});
 test('modo só de leitura bloqueia confirmação e anulação novas',async()=>{for(const text of ['Anula a tarefa dois','Cancela a marcação um','Confirma a tarefa dois']){const h=harness();const {d}=await h.ask(text,{requestEnv:{EVA_READ_ONLY:'true'}});assert.match(d.answer,/apenas consultas/);assert.equal(h.calls.filter(c=>c.path.endsWith('/eva_patio57_task_manage')).length,0);}});
 test('primeiro cumprimento por áudio usa IA e nunca clarificação de cavalos',async()=>{const h=harness();h.setVoice('Olá, EVA.');const {d}=await h.ask('',{path:'/eva/voice',extra:{audio:wav()}});assert.match(d.answer,/Estou pronta/);assert.equal(d.location,undefined);assert.equal(h.state.pending,undefined);});
+
+test('sim curto e nomes de funcionários permanecem no pedido assinado mesmo com língua mal identificada',async()=>{
+ for(const [spoken,employee] of [['António','António'],['Foi o Vinício','Vinicius'],['Igor','Igor'],['Eu sou o Thiago','Tiago']]){
+  const h=harness();
+  await h.ask('tarefas pendentes');
+  await h.ask('Conclui a tarefa dois');
+  h.setVoice('Sim.','en-GB');
+  let {d}=await h.ask('',{path:'/eva/voice',extra:{audio:wav()}});
+  assert.match(d.answer,/Quem realizou/);
+  assert.equal(d.translationMode,undefined);
+  assert.equal(writes(h).length,0);
+  assert.match(models(h).at(-1).body.systemInstruction.parts[0].text,/resposta curta/);
+  h.setVoice(spoken,'en-GB');
+  ({d}=await h.ask('',{path:'/eva/voice',extra:{audio:wav()}}));
+  assert.match(d.answer,/Tarefa concluída/);
+  assert.equal(writes(h).length,1);
+  assert.equal(writes(h)[0].body.p_employee,employee);
+  assert.match(models(h).at(-1).body.systemInstruction.parts[0].text,/Espera um nome de funcionário/);
+ }
+});
+test('não por voz cancela sem gravar; um estado de voz adulterado é recusado antes de transcrever',async()=>{
+ const h=harness();
+ await h.ask('tarefas pendentes');await h.ask('Conclui a tarefa dois');
+ h.setVoice('Não.','en-GB');
+ const {d}=await h.ask('',{path:'/eva/voice',extra:{audio:wav()}});
+ assert.equal(d.translationMode,undefined);
+ assert.equal(writes(h).length,0);
+ const n=models(h).length;
+ const r=await h.ask('',{path:'/eva/voice',state:'x'+h.token().slice(1),extra:{audio:wav()}});
+ assert.equal(r.response.status,409);
+ assert.equal(models(h).length,n);
+});

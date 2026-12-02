@@ -1940,7 +1940,7 @@ async function voiceHTTP(request, env) {
     if (!text || text.includes("[INAUDIVEL]")) return reply({ error: "N\xE3o consegui perceber essa frase. Pode repetir.", retryable: true }, 422);
     if (text.length > 1700) return reply({ error: "Fa\xE7a uma pergunta mais curta.", retryable: true }, 422);
     stage = "consulta";
-    const response = await central_base_default.fetch(new Request(origin + "/eva/chat", { method: "POST", headers: { Origin: origin, Authorization: authorization, "Content-Type": "application/json" }, body: JSON.stringify({ text, stateToken: body.stateToken || "" }) }), { ...env, EVA_ALLOWED_ORIGIN: origin, [VOICE_REQUEST_CONTEXT]: { token: authorization.replace(/^Bearer /, ""), user, horses: currentRows, aliases: currentAliases } });
+    const response = await central_base_default.fetch(new Request(origin + "/eva/chat", { method: "POST", headers: { Origin: origin, Authorization: authorization, "Content-Type": "application/json" }, body: JSON.stringify({ text, stateToken: body.stateToken || "",taskFlow:body.taskFlow }) }), { ...env, EVA_ALLOWED_ORIGIN: origin, [VOICE_REQUEST_CONTEXT]: { token: authorization.replace(/^Bearer /, ""), user, horses: currentRows, aliases: currentAliases } });
     const answer = await response.json();
     return reply({ ...answer, transcript: text }, response.status);
   } catch (e) {

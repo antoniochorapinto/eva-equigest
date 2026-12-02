@@ -1,5 +1,5 @@
 // @ts-nocheck
-// EVA Pátio 57 0.6.8 — respostas curtas e tradução bidirecional — eva-gemini-teste.
+// EVA Pátio 57 0.6.9 — respostas curtas e tradução bidirecional — eva-gemini-teste.
 // Validação local com respostas controladas; a versão ativa é verificada após publicação.
 
 // fluxo-audio.mjs
@@ -640,7 +640,7 @@ function canonical(text, pending) {
   if (/^(?:mais|o resto|as restantes|le o resto|diz me o resto|continua a lista)$/.test(q)) q = "mais tarefas";
   if (/^(?:sim confirma|sim confirmo|sim esta certo|isso mesmo|exatamente|pode confirmar)$/.test(q)) q = "sim";
   if (/^(?:nao obrigado|nao quero|nao confirmo|cancela esse pedido|nao cancel(a|ar)|esquece|deixa estar|nao registes.*|nao registres.*|nao concluas.*)$/.test(q)) q = "nao";
-  if (pending?.type === "task" && pending.phase === "employee") q = q.replace(/^(?:sou o |sou a |fui eu o |fui eu |foi o |foi a |quem fez foi )/, "");
+  if (["task","managed-task","booking"].includes(pending?.type) && pending.phase === "employee") q = q.replace(/^(?:sou o |sou a |fui eu o |fui eu |foi o |foi a |quem fez foi )/, "");
   if (pending?.type === "pellets") {
     const bare = q.replace(/^(?:(?:afinal|corrige para|nao sao|sao|foram)\s+)+/, "").replace(/ sacos?$/, "");
     if (count(bare) >= 0) q = String(count(bare));
@@ -1342,6 +1342,7 @@ async function centralEndpoint(request, env, origin, alexa) {
     }
     return json({ answer, source: "eva-central", memoryStatus, ...nameLearned ? { nameLearned } : {}, expectsReply: !!state.pending || !!(state.page && state.page.offset + state.page.tasks.length < state.page.total), stateToken: await centralState(env.EVA_SIGNING_SECRET, state, user.id, channel), ...extra }, 200, origin);
   };
+  if(body.taskFlow === "direct-v1")state.directTaskFlow=true;
   const bodyOriginal = body.text;
   const task = async (action) => {
     const r = await patioTasks({ ...payload, taskAction: action }, patioEnv, origin);
@@ -1404,6 +1405,36 @@ async function centralEndpoint(request, env, origin, alexa) {
     const rows = await r.json();
     if (!Array.isArray(rows)) throw Error("horses");
     return rows;
+  }
+  async function directTask(operation, target, choices) {
+    const words=patioNormalize(target).replace(/^(?:a |o )?(?:tarefa|marcacao)(?: numero)?\s*/,""),n=naturalCount(words);
+    let selected;
+    if(choices&&n>0){selected=choices[n-1];if(!selected)return finish("Indique um dos números que acabei de dizer.");}
+    if(!selected&&n>0&&state.page?.expires>Date.now())selected=state.page.tasks?.[n-1-state.page.offset];
+    if(!selected){
+      let rows=[],offset=0,total=1,revision;
+      while(offset<total&&offset<500){const page=await task({action:"list",offset});if(!Array.isArray(page.tasks)||page.offset!==offset)throw Error("list");if(revision&&revision!==page.snapshotVersion){clearPending();return finish("A lista mudou durante a procura. Repita o pedido.");}revision=page.snapshotVersion;total=page.total;rows.push(...page.tasks);offset+=page.tasks.length;if(!page.tasks.length)break;}
+      if(offset<total){state.pending={type:"task-target",operation,phase:"horse",expires:Date.now()+180000};return finish("Não consegui consultar a lista completa em segurança. Indique o nome do cavalo ou consulte a aplicação.");}
+      if(n>0)selected=rows[n-1];
+      else {
+        const terms=words.split(" ").filter(x=>x&&!['a','o','as','os','de','do','da','dos','das','para','cavalo','egua','nome','e'].includes(x));
+        let found=terms.length?rows.filter(t=>terms.every(x=>patioNormalize(t.title+" "+t.horse+" "+t.day+" "+t.time).split(" ").includes(x))):[];
+        if(!found.length&&terms.length){const catalog=await horseRows();const matched=patioMatchNames(terms.join(" "),catalog);if(matched.rows.length===1){const horse=matched.rows[0];found=rows.filter(t=>[horse.name,horse.stableName].filter(Boolean).some(name=>patioNormalize(name)===patioNormalize(t.horse)));}}
+        if(found.length===1)selected=found[0];
+        else if(found.length>1){state.pending={type:"task-target",operation,phase:"choice",choices:found.slice(0,20),expires:Date.now()+180000};return finish("Encontrei várias tarefas para esse pedido. "+found.slice(0,20).map((t,i)=>(i+1)+": "+label(t)).join("; ")+". Qual delas? Diga o número.");}
+      }
+    }
+    if(!selected){state.pending={type:"task-target",operation,phase:"horse",expires:Date.now()+180000};return finish("Não identifiquei a tarefa. Qual é o nome do cavalo?");}
+    const booking=selected.kind==='booking';
+    const prepared=operation==='complete'?await task({action:'prepare',taskId:selected.id,day:selected.day,revision:selected.revision}):operation==='confirm'&&booking?await task({action:'prepare_confirm',taskId:selected.id,day:selected.day,revision:selected.revision}):await manageTask({action:operation==='cancel'?'prepare_cancel':'prepare_confirm_task',taskId:selected.id,day:selected.day,revision:selected.revision});
+    if(!prepared.task||!prepared.confirmation||!Number.isFinite(Date.parse(prepared.expiresAt)))throw Error('prepare');
+    state.pending={type:operation==='complete'?'task':operation==='confirm'&&booking?'booking':'managed-task',phase:'confirm',direct:true,operation:operation==='confirm'&&!booking?'confirm_task':operation,booking,confirmation:prepared.confirmation,expires:Date.parse(prepared.expiresAt)};
+    return finish('Confirma que pretende '+(operation==='cancel'?'anular ':operation==='confirm'?'confirmar ':'concluir ')+(booking?'a marcação ':'a tarefa ')+label(prepared.task)+(operation==='cancel'&&prepared.task.recurring?', incluindo as repetições futuras':'')+'? Diga sim ou não.');
+  }
+  async function finishDirectTask(p,employee){
+    if(p.type==='task')return task({action:'complete',confirmation:p.confirmation,employee});
+    const response=await fetch(P57_URL+'/rest/v1/rpc/eva_patio57_task_finish',{method:'POST',headers:{Authorization:'Bearer '+token,apikey:patioEnv.P57_SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({p_action:p.type==='booking'?'confirm':p.operation,p_confirmation:p.confirmation,p_employee:employee}),signal:AbortSignal.timeout(5000),redirect:'manual'});
+    const result=await response.json();if(!response.ok||result.code)throw Object.assign(Error('finish task'),{code:result.code||'PATIO_UNAVAILABLE'});return result;
   }
   async function healthAnswer(name = "") {
     const r = await fetch(P57_URL + "/rest/v1/rpc/p57_get_app_state", { method: "POST", headers: { Authorization: "Bearer " + token, apikey: patioEnv.P57_SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" }, body: "{}", signal: AbortSignal.timeout(4000), redirect: "manual" });
@@ -1554,6 +1585,14 @@ async function centralEndpoint(request, env, origin, alexa) {
       if (state.page.offset + state.page.tasks.length >= state.page.total) return finish("J\xE1 li todas as tarefas desta lista. Pe\xE7a novamente as tarefas pendentes para atualizar.");
       return await list(state.page.offset + state.page.tasks.length);
     }
+    if(state.directTaskFlow){
+      const command=/^(conclui|concluir|terminei|confirma|confirmar|aceita|aceitar|anula|anular|cancela|cancelar)\b(?:\s+(.*))?$/.exec(q);
+      if(command&&!(yes&&state.pending)){
+        clearPending();const operation=/^(anul|cancel)/.test(command[1])?'cancel':/^(confirm|aceit)/.test(command[1])?'confirm':'complete';
+        return await directTask(operation,command[2]||'');
+      }
+      if(state.pending?.type==='task-target')return await directTask(state.pending.operation,q,state.pending.choices);
+    }
     if (/^(?:confirma|confirmar|aceita|aceitar|anula|anular|cancela|cancelar)\b/.test(q) && /\b(?:tarefa|marcacao)\b/.test(q)) {
       clearPending();
       const cancel=/^(?:anul|cancel)/.test(q);let selected;
@@ -1672,6 +1711,17 @@ async function centralEndpoint(request, env, origin, alexa) {
         if (patio) p.patio = patio;
         if (!b && !s && !patio) return finish(p.phase === "quantity" ? "Quantos sacos?" : "Indique a boxe e o p\xE1tio.");
         return await preparePellets(p);
+      }
+      if(p.direct&&['task','booking','managed-task'].includes(p.type)){
+        if(yes&&p.phase==='confirm'){p.phase='employee';return finish('Quem foi o funcionário? Diga António, Vinicius, Igor ou Tiago.');}
+        if(p.phase==='employee'){
+          const employee=spokenEmployee(q);if(!employee)return finish('Quem foi o funcionário? Diga António, Vinicius, Igor ou Tiago.');
+          if(p.employee&&p.employee!==employee)return finish('O pedido já foi enviado com outro nome. Verifique a aplicação antes de o repetir.');
+          p.employee=employee;p.attempted=true;const result=await finishDirectTask(p,employee),expected=p.operation==='complete'?'completed':p.operation==='cancel'?'cancelled':'confirmed';
+          if(result.status!==expected)throw Error('finish task');
+          const answer=(expected==='completed'?'Tarefa concluída: ':expected==='cancelled'?'Tarefa anulada: ':'Tarefa confirmada: ')+label(result)+'. Registada em nome de '+employee+'.'+(expected==='confirmed'?' Continua por executar.':'');
+          clearPending();delete state.page;return finish(answer);
+        }
       }
       if (p.type === "task" && p.phase === "employee") {
         const employee = spokenEmployee(q);
@@ -1809,7 +1859,7 @@ async function voiceHTTP(request, env) {
     const pendingReply = replyState.pending;
     const operationalReply = pendingReply && !pendingReply.attempted && (!pendingReply.expires || pendingReply.expires > Date.now()) &&
       ((pendingReply.phase === "confirm" && ["task", "managed-task", "booking", "pellets"].includes(pendingReply.type)) ||
-       (pendingReply.type === "task" && pendingReply.phase === "employee"));
+       (["task","booking","managed-task"].includes(pendingReply.type) && pendingReply.phase === "employee"));
     const now = Date.now();
     for (const [id, v] of limits2) if (now - v.start > 6e4 && !v.busy) limits2.delete(id);
     const limitKey = (control ? "stop:" : "voice:") + user.id;
@@ -1875,7 +1925,7 @@ async function voiceHTTP(request, env) {
       text = transcription.transcript.trim();
       if (operationalReply) {
         const word = patioNormalize(text, pendingReply);
-        const employee = pendingReply.type === "task" && pendingReply.phase === "employee" ? spokenEmployee(word) : null;
+        const employee = ["task","booking","managed-task"].includes(pendingReply.type) && pendingReply.phase === "employee" ? spokenEmployee(word) : null;
         if (employee || /^(sim|nao|confirmo|confirma|confirmar|cancela|cancelar)$/.test(word)) {
           text = employee || word;
           transcription.language = "pt-PT";
@@ -1910,7 +1960,7 @@ async function voiceHTTP(request, env) {
 // worker-http.mjs
 var worker_http_default = { fetch(request, env, ctx) {
   const url = new URL(request.url), origin = url.origin, testEnv = { ...env, EVA_READ_ONLY: env.EVA_READ_ONLY || "false", EVA_MEMORY_ENABLED: env.EVA_MEMORY_ENABLED || "true", P57_ALEXA_TASKS_ENABLED: "true", P57_ALEXA_PELLETS_ENABLED: "true", EVA_ALLOWED_ORIGIN: origin };
-  if (url.pathname === "/eva/engine-release" && request.method === "GET") return Response.json({version:"0.6.8"},{headers:{"Cache-Control":"no-store"}});
+  if (url.pathname === "/eva/engine-release" && request.method === "GET") return Response.json({version:"0.6.9"},{headers:{"Cache-Control":"no-store"}});
   if (url.pathname === "/eva/tts") return generatedVoiceHTTP(request, testEnv);
   if (url.pathname === "/eva/translate") return translationHTTP(request, testEnv);
   if (["/eva/voice", "/eva/voice/stop"].includes(url.pathname)) return voiceHTTP(request, testEnv);

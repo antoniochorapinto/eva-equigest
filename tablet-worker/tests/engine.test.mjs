@@ -22,6 +22,7 @@ function harness(app=worker){
   if(path.endsWith('/p57_get_app_state'))return Response.json(snapshot);
   if(path.endsWith('/eva_patio57_name_alias'))return Response.json({aliases:[],saved:true});
   if(path.endsWith('/eva_patio57_memory')){if(!memory)return Response.json({}, {status:503});return Response.json(b.p_action==='load'?{notes:[],matches:[],recent:[]}:{saved:true});}
+  if(path.endsWith('/eva_patio57_task_finish'))return Response.json({...rows[0],status:b.p_action==='cancel'?'cancelled':'confirmed',employee:b.p_employee});
   if(path.endsWith('/eva_patio57_task_manage')){
    if(b.p_action.startsWith('prepare_')){management=rows.find(t=>t.id===b.p_task_id);return Response.json({task:management,confirmation,expiresAt:new Date(Date.now()+180000).toISOString()});}
    return Response.json({...management,status:b.p_action==='cancel'?'cancelled':'confirmed'});
@@ -114,3 +115,8 @@ test('não por voz cancela sem gravar; um estado de voz adulterado é recusado a
  assert.equal(r.response.status,409);
  assert.equal(models(h).length,n);
 });
+
+test('candidata: número direto sem leitura anterior prepara e só conclui após sim e funcionário',async()=>{const h=harness();let {d}=await h.ask('Conclui a tarefa 2',{extra:{taskFlow:'direct-v1'}});assert.match(d.answer,/Confirma.*Gwen/);assert.equal(writes(h).length,0);assert.equal(h.calls.filter(c=>c.body.p_action==='list').length,1);({d}=await h.ask('sim'));assert.match(d.answer,/Quem foi o funcionário/);assert.equal(writes(h).length,0);await h.ask('Manuel');assert.equal(writes(h).length,0);({d}=await h.ask('Igor'));assert.match(d.answer,/concluída.*Igor/);assert.equal(writes(h).length,1);assert.equal(writes(h)[0].body.p_employee,'Igor');});
+test('candidata: cavalo desconhecido guarda ação, pede nome e prepara quando o nome é esclarecido',async()=>{const h=harness();let {d}=await h.ask('Conclui a tarefa do CavaloDesconhecido',{extra:{taskFlow:'direct-v1'}});assert.match(d.answer,/Qual é o nome do cavalo/);assert.equal(h.state.pending.operation,'complete');({d}=await h.ask('Gwen'));assert.match(d.answer,/Confirma.*Gwen/);assert.equal(writes(h).length,0);await h.ask('não');await h.ask('sim');assert.equal(writes(h).length,0);});
+test('candidata: confirmar e cancelar por cavalo mantêm sim separado do funcionário e registo único',async()=>{for(const command of ['Confirma Pegasus','Confirma Gwen','Anula a tarefa da Gwen']){const h=harness();let {d}=await h.ask(command,{extra:{taskFlow:'direct-v1'}});assert.match(d.answer,/Confirma.*(?:Pegasus|Gwen)/);assert.equal(writes(h).length,0);({d}=await h.ask('sim'));assert.match(d.answer,/Quem foi o funcionário/);assert.equal(writes(h).length,0);({d}=await h.ask('Tiago'));assert.match(d.answer,/Registada em nome de Tiago/);assert.equal(writes(h).length,1);assert.equal(writes(h)[0].body.p_employee,'Tiago');await h.ask('sim');assert.equal(writes(h).length,1);}});
+test('candidata: comando incompleto e número fora da lista pedem cavalo sem gravação',async()=>{for(const text of ['Conclui','Confirma a tarefa 90']){const h=harness();const {d}=await h.ask(text,{extra:{taskFlow:'direct-v1'}});assert.match(d.answer,/nome do cavalo/);assert.equal(writes(h).length,0);}});
